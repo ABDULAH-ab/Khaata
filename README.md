@@ -54,7 +54,7 @@ User Message → PLANNER → EXECUTOR → RESPONDER → Chat Response
 |-------|-----------|
 | Frontend | Next.js 16, shadcn/ui, Tailwind CSS |
 | Agent | LangGraph JS (StateGraph) |
-| LLM | OpenAI GPT-4o |
+| LLM | OpenAI GPT-OSS-120B |
 | Database | Supabase (PostgreSQL) |
 | Deployment | Vercel |
 
