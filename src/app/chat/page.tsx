@@ -5,12 +5,14 @@ import Link from "next/link";
 import { ChatPanel } from "@/components/chat-panel";
 import { LedgerPanel } from "@/components/ledger-panel";
 import { Sun, Moon, ArrowLeft } from "lucide-react";
+import { isOverdue } from "@/lib/overdue";
 import type { Customer } from "@/lib/types";
 
 export default function ChatPage() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [overdueCount, setOverdueCount] = useState(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -27,24 +29,13 @@ export default function ChatPage() {
 
   const handleCustomersLoaded = (data: Customer[]) => {
     setCustomers(data);
+    setOverdueCount(data.filter((customer) => isOverdue(customer)).length);
   };
 
   const totalOutstanding = customers.reduce(
     (sum, c) => sum + Math.max(0, Number(c.balance)),
     0
   );
-
-  const isOverdue = (customer: Customer): boolean => {
-    if (Number(customer.balance) <= 0) return false;
-    if (!customer.last_transaction_at) return true;
-    const lastTxn = new Date(customer.last_transaction_at);
-    const daysSince = Math.floor(
-      (Date.now() - lastTxn.getTime()) / (1000 * 60 * 60 * 24)
-    );
-    return daysSince >= 14;
-  };
-
-  const overdueCount = customers.filter(isOverdue).length;
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground font-mono transition-colors duration-150">

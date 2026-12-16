@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Table,
   TableBody,
@@ -9,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { daysOwed, OVERDUE_DAYS } from "@/lib/overdue";
 import type { Customer } from "@/lib/types";
 
 interface LedgerPanelProps {
@@ -21,44 +22,37 @@ export function LedgerPanel({
   onCustomersLoaded,
 }: LedgerPanelProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loadedAt, setLoadedAt] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
   const onCustomersLoadedRef = useRef(onCustomersLoaded);
   useEffect(() => {
     onCustomersLoadedRef.current = onCustomersLoaded;
   }, [onCustomersLoaded]);
 
-  const fetchLedger = useCallback(async () => {
-    try {
-      const res = await fetch("/api/ledger");
-      const data = await res.json();
-      if (data.customers) {
-        setCustomers(data.customers);
-        onCustomersLoadedRef.current?.(data.customers);
-      }
-    } catch (error) {
-      console.error("Failed to fetch ledger:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchLedger();
-  }, [fetchLedger, refreshTrigger]);
-
-  const getDaysOverdue = (customer: Customer): number => {
-    if (Number(customer.balance) <= 0) return 0;
-    if (!customer.last_transaction_at) return 30;
-    const lastTxn = new Date(customer.last_transaction_at);
-    const days = Math.floor(
-      (Date.now() - lastTxn.getTime()) / (1000 * 60 * 60 * 24)
-    );
-    return days;
-  };
-
-  const isOverdue = (customer: Customer): boolean => {
-    return getDaysOverdue(customer) >= 14;
-  };
+    let isCurrent = true; // ignore a slow response once a newer one was requested
+    fetch("/api/ledger")
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        if (!isCurrent) return;
+        setCustomers(data.customers);
+        setLoadedAt(Date.now());
+        setHasError(false);
+        onCustomersLoadedRef.current?.(data.customers);
+      })
+      .catch((error) => {
+        console.error("Failed to fetch ledger:", error);
+        if (isCurrent) setHasError(true);
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoading(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [refreshTrigger]);
 
   const formatActivityDate = (dateStr: string | null): string => {
     if (!dateStr) return "No activity";
@@ -84,16 +78,8 @@ export function LedgerPanel({
     return `${day}-${month}-${year}`;
   };
 
-  const getCustomerCode = (customer: Customer, idx: number): string => {
-    const initials = customer.name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .substring(0, 2)
-      .toUpperCase();
-    const num = (idx * 137 + 104) % 900 + 100;
-    return `ID: ${num}-${initials}`;
-  };
+  const getCustomerCode = (customer: Customer): string =>
+    `ID: ${customer.id.slice(0, 6).toUpperCase()}`;
 
   return (
     <div className="flex flex-col h-full bg-background font-mono border-l border-border/40">
@@ -102,6 +88,12 @@ export function LedgerPanel({
           <div className="flex items-center justify-center py-20">
             <span className="text-xs text-muted-foreground animate-pulse">
               LOADING LEDGER...
+            </span>
+          </div>
+        ) : hasError ? (
+          <div className="flex items-center justify-center py-20">
+            <span className="text-xs text-[#EF4444]">
+              The ledger could not be loaded. Please refresh.
             </span>
           </div>
         ) : customers.length === 0 ? (
@@ -133,11 +125,11 @@ export function LedgerPanel({
             </TableHeader>
 
             <TableBody>
-              {customers.map((customer, idx) => {
+              {customers.map((customer) => {
                 const balance = Number(customer.balance);
-                const overdue = isOverdue(customer);
-                const daysOverdue = getDaysOverdue(customer);
-                const customerCode = getCustomerCode(customer, idx);
+                const daysOverdue = daysOwed(customer, loadedAt);
+                const overdue = daysOverdue >= OVERDUE_DAYS;
+                const customerCode = getCustomerCode(customer);
 
                 return (
                   <TableRow

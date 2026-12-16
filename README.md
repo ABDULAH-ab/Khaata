@@ -12,41 +12,35 @@ Small shopkeepers across Pakistan track credit in physical notebooks. Customers 
 
 ## Solution
 
-Khata Assistant bridges this gap with a LangGraph Deep Agent Harness — a 3-node agentic pipeline that parses free-form input (English or Roman Urdu), executes database operations, and confirms back in plain language.
+Type what happened at the counter, in English, Roman Urdu or Urdu. Khaata works out the entries, shows exactly what it understood, and saves them only after you confirm.
 
 ## Architecture
 
 ```
-User Message → PLANNER → EXECUTOR → RESPONDER → Chat Response
-                  ↑          |
-                  └──────────┘ (loop until all tasks done)
+message → extract → answer   (questions: read the ledger and reply)
+             └────→ prepare  (entries: match names, preview balances, store a draft)
+                       ↓
+              shopkeeper confirms → apply_draft() in Postgres → all saved, or none
 ```
 
-| Node | Role |
-|------|------|
-| **Planner** | LLM decomposes input into a JSON task list with dependencies |
-| **Executor** | Calls Supabase tools deterministically (find, update, create, delete) |
-| **Responder** | LLM summarizes results in the user's language |
+| Step | What it does | Uses the model? |
+|------|--------------|-----------------|
+| **extract** | Turns the message into entries checked against a strict schema | Yes, normally one call |
+| **answer** | Balances, history and who owes money | No |
+| **prepare** | Matches names to customers and asks when unsure | No |
+| **confirm** | Saves the draft in a single database transaction | No |
 
-### Tools
+### Design decisions
 
-| Tool | Purpose |
-|------|---------|
-| `find_customer` | Fuzzy name matching with ambiguity detection |
-| `update_ledger` | Records charges/payments, updates balance |
-| `create_customer` | Creates new customer records |
-| `delete_customer` | Removes customer and transaction history |
-| `get_overdue_customers` | Queries overdue balances |
+- **The model never changes a balance.** It only reports what was said. Code picks the customer, does the arithmetic and writes the replies.
+- **Unclear means ask.** "Sara Ahmed" is never assumed to be "Sara Bibi". If one name in a message is unclear, the whole message waits.
+- **The ledger is append-only.** Undo adds reversing entries. The `ledger_drift` view lists any balance that does not match its history, and should always be empty.
+- **Confirming twice saves once.** Double clicks and retries are safe, and simultaneous updates cannot overwrite each other.
+- **Corrections are kept.** Replaced drafts stay in the database, showing where the model was wrong.
 
-## Key Features
+## Evals
 
-- **Natural language input** — "Ali took milk 150, Sara paid her tab" in one prompt
-- **Name disambiguation** — asks "Ali Khan or Ali Raza?" when ambiguous
-- **Bilingual** — responds in English or Roman Urdu matching user input
-- **Overpayment handling** — explains extra change and settles balance
-- **Balance clearing** — "0 krdo uska balance" sets any balance to zero
-- **Live ledger table** — real-time balance updates with status badges (ACTIVE, OVERDUE, PAID, ADVANCE)
-- **Dark/light theme** toggle
+`npm run eval` scores the model on hand-written messages in [`evals/cases.ts`](evals/cases.ts): spelling mistakes, number words ("dedh sau"), follow-ups, and messages where it must ask instead of guess. Latest result with GPT-OSS-120B: **53/54**, including 9/10 on held-out cases.
 
 ## Tech Stack
 
@@ -56,6 +50,7 @@ User Message → PLANNER → EXECUTOR → RESPONDER → Chat Response
 | Agent | LangGraph JS (StateGraph) |
 | LLM | OpenAI GPT-OSS-120B |
 | Database | Supabase (PostgreSQL) |
+| Testing | Vitest, embedded Postgres |
 | Deployment | Vercel |
 
 ## Getting Started
@@ -70,10 +65,11 @@ npm install
 
 # 3. Set up environment
 cp .env.example .env.local
-# Fill in your Supabase and OpenAI keys
+# Fill in your Supabase and model keys
 
-# 4. Set up database
-npx tsx --env-file=.env.local scripts/setup-db.ts
+# 4. Set up the database
+# In the Supabase SQL editor, run the files in supabase/migrations in order,
+# then supabase/seed.sql if you want sample customers.
 
 # 5. Run
 npm run dev
@@ -81,25 +77,37 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+### Checks
+
+```bash
+npm test           # unit and integration tests, on a throwaway local Postgres
+npm run typecheck
+npm run lint
+npm run eval       # scores the real model; needs the keys in .env.local
+```
+
 ## Project Structure
 
 ```
 src/
-├── app/
-│   ├── page.tsx              # Landing page (/)
-│   ├── chat/page.tsx         # Chat + Ledger app (/chat)
-│   └── api/
-│       ├── chat/route.ts     # Agent API endpoint
-│       └── ledger/route.ts   # Ledger data API
-├── components/
-│   ├── chat-panel.tsx        # Chat terminal UI
-│   ├── ledger-panel.tsx      # Live ledger table UI
-│   └── landing-view.tsx      # Landing page hero
+├── app/api/
+│   ├── chat/route.ts         # Message → reply and draft
+│   ├── drafts/[id]/route.ts  # Confirm, cancel or undo a draft
+│   └── ledger/route.ts       # Customers and balances
+├── components/               # Chat, ledger table, landing page
 └── lib/
-    ├── agent/graph.ts        # LangGraph 3-node pipeline
-    ├── tools/                # Supabase tool functions
-    ├── supabase.ts           # Supabase client
-    └── types.ts              # TypeScript interfaces
+    ├── agent/
+    │   ├── graph.ts          # LangGraph flow; confirm, cancel, undo
+    │   ├── extract.ts        # Prompt, schema and model call
+    │   ├── match-customer.ts # Name matching
+    │   ├── resolve.ts        # Entries → real customers and balances
+    │   └── replies.ts        # English and Roman Urdu replies
+    ├── ledger/               # Database access
+    ├── api.ts                # Validation, rate limits, error responses
+    └── errors.ts
+supabase/migrations/          # Schema, access rules, atomic save and undo
+tests/                        # Run against a real Postgres
+evals/                        # Model accuracy cases
 ```
 
 ## URLs
