@@ -1,5 +1,4 @@
-// Database types matching Supabase schema
-
+/** A row of the customer_ledger view. Positive balance = customer owes the shop. */
 export interface Customer {
   id: string;
   name: string;
@@ -7,84 +6,65 @@ export interface Customer {
   balance: number;
   created_at: string;
   last_transaction_at: string | null;
+  /** Date of the oldest charge not yet paid off; null when nothing is owed. */
+  owed_since: string | null;
 }
 
 export interface Transaction {
   id: string;
-  customer_id: string;
   type: "charge" | "payment";
   amount: number;
   description: string | null;
-  raw_input: string | null;
   created_at: string;
-}
-
-// Tool result types
-export interface FindCustomerResult {
-  status: "found" | "ambiguous" | "not_found";
-  customer?: Customer;
-  candidates?: Customer[];
-  searchedName?: string;
-}
-
-export interface UpdateLedgerResult {
-  status: "success" | "error";
-  transaction?: Transaction;
-  newBalance?: number;
-  customerName?: string;
-  error?: string;
-}
-
-export interface OverdueCustomerResult {
-  status: "success";
-  customers: Customer[];
-  daysThreshold: number;
-}
-
-export interface CreateCustomerResult {
-  status: "created" | "error";
-  customer?: Customer;
-  error?: string;
-}
-
-export interface DeleteCustomerResult {
-  status: "success" | "error";
-  customerName?: string;
-  error?: string;
-}
-
-// Agent types
-export interface PlanTask {
-  id: number;
-  type:
-    | "find_customer"
-    | "update_ledger"
-    | "get_overdue_customers"
-    | "create_customer"
-    | "delete_customer"
-    | "clarify";
-  args: Record<string, unknown>;
-  dependsOn?: number;
-  description: string;
-}
-
-export interface Plan {
-  tasks: PlanTask[];
-  reasoning: string;
-}
-
-export interface TaskResult {
-  taskId: number;
-  toolName: string;
-  result:
-    | FindCustomerResult
-    | UpdateLedgerResult
-    | OverdueCustomerResult
-    | CreateCustomerResult
-    | DeleteCustomerResult;
 }
 
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+}
+
+export type Language = "en" | "ur";
+
+export type ActionType =
+  | "charge"
+  | "payment"
+  | "settle"
+  | "create_customer"
+  | "delete_customer";
+
+/** One ledger change, tied to a real customer, with its effect worked out. */
+export interface DraftAction {
+  type: ActionType;
+  customerName: string;
+  /** Set for existing customers. */
+  customerId?: string;
+  /** Set for customers created in the same draft, who have no id yet. */
+  customerRef?: string;
+  amount: number | null;
+  description: string | null;
+  balanceBefore: number;
+  balanceAfter: number;
+}
+
+export type DraftStatus =
+  | "needs_input"
+  | "pending"
+  | "applied"
+  | "cancelled"
+  | "superseded"
+  | "undone";
+
+export interface ChatResult {
+  response: string;
+  /** Entries waiting for confirmation. Nothing is saved until then. */
+  draft: { id: string; actions: DraftAction[] } | null;
+  /** Send back with the next message, so answers and corrections have context. */
+  openDraftId: string | null;
+  /** Set when the message itself confirmed a draft ("yes"), so it can be undone. */
+  savedDraftId: string | null;
+}
+
+export interface DraftResult {
+  response: string;
+  status: DraftStatus;
 }

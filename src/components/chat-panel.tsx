@@ -1,8 +1,30 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, ChatResult, DraftResult } from "@/lib/types";
+
+/** A failed request. `isFinal` means retrying the same draft cannot work. */
+class RequestError extends Error {
+  constructor(message: string, readonly isFinal: boolean) {
+    super(message);
+  }
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new RequestError(
+      data?.error ?? "Something went wrong. Please try again.",
+      res.status === 404 || res.status === 409
+    );
+  }
+  return data;
+}
 
 interface ChatPanelProps {
   onLedgerUpdate: () => void;
@@ -10,7 +32,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [conversationHistory, setConversationHistory] = useState<ChatMessage[]>([]);
+  const [pendingDraft, setPendingDraft] = useState<ChatResult["draft"]>(null);
+  const [openDraftId, setOpenDraftId] = useState<string | null>(null);
+  const [undoableDraftId, setUndoableDraftId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -20,11 +44,17 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, isLoading]);
+  }, [messages, isLoading, pendingDraft, undoableDraftId]);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  const addReply = (content: string) =>
+    setMessages((prev) => [...prev, { role: "assistant", content }]);
+
+  const errorText = (error: unknown) =>
+    error instanceof Error ? error.message : "Something went wrong. Please try again.";
 
   const sendMessage = async (overrideInput?: string) => {
     const textToSend = overrideInput || input;
@@ -37,35 +67,44 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
     setIsLoading(true);
 
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: trimmed,
-          conversationHistory,
-        }),
+      const result = await postJson<ChatResult>("/api/chat", {
+        message: trimmed,
+        conversationHistory: messages
+          .slice(-10)
+          .map(({ role, content }) => ({ role, content: content.slice(0, 1000) })),
+        openDraftId,
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to get response");
-      }
-
-      const assistantMsg: ChatMessage = {
-        role: "assistant",
-        content: data.response,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-      setConversationHistory(data.conversationHistory || []);
-
+      addReply(result.response);
+      setPendingDraft(result.draft);
+      setOpenDraftId(result.openDraftId);
+      setUndoableDraftId(result.savedDraftId);
       onLedgerUpdate();
     } catch (error) {
-      const errorMsg: ChatMessage = {
-        role: "assistant",
-        content: `Sorry, something went wrong: ${error instanceof Error ? error.message : "Unknown error"}. Please try again.`,
-      };
-      setMessages((prev) => [...prev, errorMsg]);
+      addReply(errorText(error));
+    } finally {
+      setIsLoading(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  const resolveDraft = async (id: string, action: "confirm" | "cancel" | "undo") => {
+    if (isLoading) return;
+    setIsLoading(true);
+    try {
+      const result = await postJson<DraftResult>(`/api/drafts/${id}`, { action });
+      addReply(result.response);
+      setPendingDraft(null);
+      setOpenDraftId(null);
+      setUndoableDraftId(action === "confirm" ? id : null);
+      onLedgerUpdate();
+    } catch (error) {
+      addReply(errorText(error));
+      // After a network failure the buttons stay: confirming twice saves once.
+      if (error instanceof RequestError && error.isFinal) {
+        setPendingDraft(null);
+        setOpenDraftId(null);
+        setUndoableDraftId(null);
+      }
     } finally {
       setIsLoading(false);
       inputRef.current?.focus();
@@ -118,6 +157,32 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
           </div>
         ))}
 
+        {!isLoading && pendingDraft && (
+          <div className="flex gap-2">
+            <button
+              onClick={() => resolveDraft(pendingDraft.id, "confirm")}
+              className="px-3 py-1.5 rounded bg-[#10B981] hover:bg-[#059669] text-xs font-bold text-[#141312] transition-colors cursor-pointer"
+            >
+              Confirm
+            </button>
+            <button
+              onClick={() => resolveDraft(pendingDraft.id, "cancel")}
+              className="px-3 py-1.5 rounded border border-border text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {!isLoading && undoableDraftId && (
+          <button
+            onClick={() => resolveDraft(undoableDraftId, "undo")}
+            className="px-3 py-1.5 rounded border border-border text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          >
+            Undo
+          </button>
+        )}
+
         {isLoading && (
           <div className="flex flex-col items-start">
             <span className="text-[9px] text-muted-foreground/60 tracking-[0.2em] uppercase mb-1 px-1 font-mono">
@@ -126,7 +191,7 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
             <div className="px-3.5 py-2.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981] text-xs font-mono">
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-ping" />
-                <span>EXECUTING WORKFLOW PLAN...</span>
+                <span>WORKING...</span>
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 -- Khata Assistant — Seed Data
--- Run this AFTER schema.sql in Supabase SQL Editor
+-- Run this AFTER the migrations, on an empty database.
+-- Customers start at 0: inserting the transactions below builds their balances.
 -- 8 customers with transaction history spanning ~30 days
 
 -- ============================================
@@ -12,7 +13,7 @@ VALUES (
   'a1111111-1111-1111-1111-111111111111',
   'Ali Khan',
   ARRAY['Ali', 'Ali bhai'],
-  850,
+  0,
   now() - interval '60 days',
   now() - interval '2 days'
 );
@@ -23,7 +24,7 @@ VALUES (
   'a2222222-2222-2222-2222-222222222222',
   'Ali Raza',
   ARRAY['Ali R', 'Raza'],
-  320,
+  0,
   now() - interval '45 days',
   now() - interval '5 days'
 );
@@ -34,7 +35,7 @@ VALUES (
   'a3333333-3333-3333-3333-333333333333',
   'Sara Bibi',
   ARRAY['Sara'],
-  1200,
+  0,
   now() - interval '90 days',
   now() - interval '22 days'
 );
@@ -56,7 +57,7 @@ VALUES (
   'a5555555-5555-5555-5555-555555555555',
   'Usman Tariq',
   ARRAY['Usman'],
-  450,
+  0,
   now() - interval '40 days',
   now() - interval '1 day'
 );
@@ -67,7 +68,7 @@ VALUES (
   'a6666666-6666-6666-6666-666666666666',
   'Fatima Noor',
   ARRAY['Fatima'],
-  680,
+  0,
   now() - interval '50 days',
   now() - interval '4 days'
 );
@@ -89,7 +90,7 @@ VALUES (
   'a8888888-8888-8888-8888-888888888888',
   'Zainab Akhtar',
   ARRAY['Zainab'],
-  275,
+  0,
   now() - interval '35 days',
   now() - interval '6 days'
 );
