@@ -7,12 +7,13 @@ beforeAll(async () => void (db = await createTestDatabase()));
 afterAll(() => db.close());
 beforeEach(() => db.admin.query("truncate customers, transactions, drafts, rate_limits cascade"));
 
-const draft = (actions: Partial<DraftAction>[]) =>
+const draft = (actions: Partial<DraftAction>[], replaces: string | null = null) =>
   db.store.createDraft({
+    replaces,
     status: "pending",
     rawInput: "test",
     language: "en",
-    extraction: { language: "en", actions: [], queries: [], clarification: null },
+    extraction: { language: "en", actions: [], queries: [], changes_saved: false, clarification: null },
     actions: actions as DraftAction[],
     question: null,
     supersedes: null,
@@ -110,6 +111,80 @@ describe("undo", () => {
   });
 });
 
+describe("editing a saved draft", () => {
+  const charge = (customerId: string, amount: number) =>
+    ({ type: "charge" as const, customerId, amount });
+
+  it("swaps the old entries for the new ones in one step", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const ali = await db.addCustomer("Ali", 320);
+    const first = await draft([charge(sara, 150), { type: "payment", customerId: ali, amount: 50 }]);
+    await db.store.applyDraft(first);
+    const edit = await draft([charge(sara, 200), { type: "payment", customerId: ali, amount: 50 }], first);
+    await db.store.applyDraft(edit);
+    expect([await db.balance("Sara"), await db.balance("Ali")]).toEqual([1400, 270]);
+    expect(await db.drift()).toEqual([]);
+  });
+
+  it("saves nothing if the old entries were undone in the meantime", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const first = await draft([charge(sara, 150)]);
+    await db.store.applyDraft(first);
+    const edit = await draft([charge(sara, 200)], first);
+    await db.store.undoDraft(first);
+    await expect(db.store.applyDraft(edit)).rejects.toMatchObject({ code: "ALREADY_CHANGED" });
+    expect(await db.balance("Sara")).toBe(1200);
+  });
+
+  it("lets only one of two competing corrections win", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const first = await draft([charge(sara, 150)]);
+    await db.store.applyDraft(first);
+    const edits = [await draft([charge(sara, 200)], first), await draft([charge(sara, 300)], first)];
+    const results = await Promise.allSettled(edits.map((id) => db.store.applyDraft(id)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect([1400, 1500]).toContain(await db.balance("Sara"));
+  });
+
+  it("puts the original back when the correction is undone, any number of times", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const first = await draft([charge(sara, 150)]);
+    await db.store.applyDraft(first);
+    for (const amount of [200, 250, 300]) {
+      const edit = await draft([charge(sara, amount)], first);
+      await db.store.applyDraft(edit);
+      expect(await db.balance("Sara")).toBe(1200 + amount);
+      await db.store.undoDraft(edit);
+      expect(await db.balance("Sara")).toBe(1350);
+    }
+    await db.store.undoDraft(first);
+    expect(await db.balance("Sara")).toBe(1200);
+    expect(await db.drift()).toEqual([]);
+  });
+
+  it("chains corrections of corrections", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const first = await draft([charge(sara, 150)]);
+    await db.store.applyDraft(first);
+    const second = await draft([charge(sara, 200)], first);
+    await db.store.applyDraft(second);
+    const third = await draft([charge(sara, 250)], second);
+    await db.store.applyDraft(third);
+    expect(await db.balance("Sara")).toBe(1450);
+    await db.store.undoDraft(third);
+    expect(await db.balance("Sara")).toBe(1400);
+  });
+
+  it("refuses to replace anything but amounts", async () => {
+    const sara = await db.addCustomer("Sara", 1200);
+    const settled = await draft([{ type: "settle", customerId: sara, balanceBefore: 1200 }]);
+    await db.store.applyDraft(settled);
+    const edit = await draft([charge(sara, 5)], settled);
+    await expect(db.store.applyDraft(edit)).rejects.toMatchObject({ code: "NOT_EDITABLE" });
+    expect(await db.balance("Sara")).toBe(0);
+  });
+});
+
 describe("access", () => {
   // Regression: the public key could read, change and delete everything.
   it("gives the public key nothing", async () => {
@@ -125,6 +200,7 @@ describe("access", () => {
       "delete from transactions",
       "select apply_draft(gen_random_uuid())",
       "select undo_draft(gen_random_uuid())",
+      "select undo_draft(gen_random_uuid(), false)",
       "select take_rate_limit('x', 1, 1)",
     ]) {
       await expect(db.anon.query(sql), sql).rejects.toThrow(/permission denied/);

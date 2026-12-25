@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractionSchema, type ExtractInput } from "@/lib/agent/extract";
 import { confirmDraft, runAgent, undoDraft } from "@/lib/agent/graph";
 import { AppError } from "@/lib/errors";
@@ -15,12 +15,20 @@ beforeEach(async () => {
 });
 
 /** Runs the real graph and database, with the model's reply supplied by the test. */
-async function say(message: string, reply: object, openDraftId?: string | null) {
+async function say(
+  message: string,
+  reply: object,
+  openDraftId?: string | null,
+  lastSavedDraftId?: string | null
+) {
   const extract = vi.fn(async (input: ExtractInput) => {
     void input;
     return extractionSchema.parse({ language: "en", ...reply });
   });
-  const result = await runAgent({ message, openDraftId }, { store: db.store, extract });
+  const result = await runAgent(
+    { message, openDraftId, lastSavedDraftId },
+    { store: db.store, extract }
+  );
   return { ...result, extract };
 }
 
@@ -100,6 +108,84 @@ it("handles a long message as one unit", async () => {
   const { draft } = await say("...", { actions: Array.from({ length: 50 }, () => charge("Sara", 1)) });
   await confirmDraft(draft!.id, db.store);
   expect(await db.balance("Sara Bibi")).toBe(1250);
+});
+
+describe("correcting saved entries", () => {
+  // Regression: on the live site this saved both versions.
+  it("replaces what was saved instead of adding to it", async () => {
+    const first = await say("Sara took milk 150, Ali Raza ne 50 diye", {
+      actions: [{ ...charge("Sara", 150), description: "milk" }, { type: "payment", customer: "Ali Raza", amount: 50 }],
+    });
+    await confirmDraft(first.draft!.id, db.store);
+
+    const fix = await say(
+      "no, Sara was 200",
+      {
+        changes_saved: true,
+        actions: [{ ...charge("Sara Bibi", 200), description: "milk" }, { type: "payment", customer: "Ali Raza", amount: 50 }],
+      },
+      null,
+      first.draft!.id
+    );
+    expect(fix.extract.mock.calls[0][0].saved).toEqual([
+      { type: "charge", customer: "Sara Bibi", amount: 150, description: "milk" },
+      { type: "payment", customer: "Ali Raza", amount: 50, description: null },
+    ]);
+    expect(fix.response).toBe(
+      "Please check this change to what was saved:\nRemove: Sara Bibi: add Rs. 150 for milk\nAdd: Sara Bibi: add Rs. 200 for milk"
+    );
+    // The preview starts from the balance before the old entry.
+    expect(fix.draft!.actions[0]).toMatchObject({ balanceBefore: 1200, balanceAfter: 1400 });
+
+    expect((await confirmDraft(fix.draft!.id, db.store)).response).toBe(
+      "Saved. Sara Bibi owes Rs. 1,400. Ali Raza owes Rs. 270."
+    );
+    expect((await undoDraft(fix.draft!.id, db.store)).response).toContain("from before your change are back");
+    expect([await db.balance("Sara Bibi"), await db.balance("Ali Raza")]).toEqual([1350, 270]);
+  });
+
+  it("can remove a saved entry entirely", async () => {
+    const first = await say("Sara 150", { actions: [charge("Sara", 150)] });
+    await confirmDraft(first.draft!.id, db.store);
+    const fix = await say("remove that", { changes_saved: true, actions: [] }, null, first.draft!.id);
+    expect(fix.response).toBe("Please check this change to what was saved:\nRemove: Sara Bibi: add Rs. 150");
+    await confirmDraft(fix.draft!.id, db.store);
+    expect(await db.balance("Sara Bibi")).toBe(1200);
+  });
+
+  it("says so when the correction changes nothing", async () => {
+    const first = await say("Sara 150", { actions: [charge("Sara", 150)] });
+    await confirmDraft(first.draft!.id, db.store);
+    const fix = await say("Sara was 150", { changes_saved: true, actions: [charge("Sara Bibi", 150)] }, null, first.draft!.id);
+    expect(fix.response).toBe("That matches what was already saved, so nothing needs to change.");
+    expect(fix.draft).toBeNull();
+  });
+
+  it("asks for Undo when the saved entries were not amounts", async () => {
+    const first = await say("Sara cleared her tab", { actions: [{ type: "settle", customer: "Sara" }] });
+    await confirmDraft(first.draft!.id, db.store);
+    await expect(
+      say("no, only 500", { changes_saved: true, actions: [{ type: "payment", customer: "Sara Bibi", amount: 500 }] }, null, first.draft!.id)
+    ).rejects.toMatchObject({ code: "NOT_EDITABLE" });
+    expect(await db.balance("Sara Bibi")).toBe(0);
+  });
+
+  it("stops offering the edit an hour after saving", async () => {
+    const first = await say("Sara 150", { actions: [charge("Sara", 150)] });
+    await confirmDraft(first.draft!.id, db.store);
+    await db.admin.query("update drafts set resolved_at = now() - interval '2 hours' where id = $1", [first.draft!.id]);
+    const later = await say("Usman 10", { actions: [charge("Sara", 10)] }, null, first.draft!.id);
+    expect(later.extract.mock.calls[0][0].saved).toBeNull();
+  });
+
+  it("treats new entries after a save as new", async () => {
+    const first = await say("Sara 150", { actions: [charge("Sara", 150)] });
+    await confirmDraft(first.draft!.id, db.store);
+    const next = await say("Ali Khan 20", { actions: [charge("Ali Khan", 20)] }, null, first.draft!.id);
+    expect(next.draft!.replacedActions).toBeNull();
+    await confirmDraft(next.draft!.id, db.store);
+    expect([await db.balance("Sara Bibi"), await db.balance("Ali Khan")]).toEqual([1350, 870]);
+  });
 });
 
 it("creates a customer and their first entry together", async () => {

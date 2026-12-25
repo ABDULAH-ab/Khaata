@@ -25,6 +25,7 @@ const bodySchema = z.object({
     .max(20)
     .default([]),
   openDraftId: z.uuid().nullish(),
+  lastSavedDraftId: z.uuid().nullish(),
 });
 
 export async function POST(request: Request) {
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
         message: body.message,
         history: body.conversationHistory,
         openDraftId: body.openDraftId,
+        lastSavedDraftId: body.lastSavedDraftId,
       },
       { store, extract: extractWithModel }
     );

@@ -7,6 +7,8 @@ export type ErrorCode =
   | "BALANCE_CHANGED"
   | "CUSTOMER_GONE"
   | "NAME_TAKEN"
+  | "ALREADY_CHANGED"
+  | "NOT_EDITABLE"
   | "RATE_LIMITED"
   | "MODEL_UNAVAILABLE"
   | "DATABASE_UNAVAILABLE";
@@ -20,6 +22,8 @@ const MESSAGES: Record<ErrorCode, [status: number, message: string]> = {
   BALANCE_CHANGED: [409, "The balance changed since I showed you this. Please send it again."],
   CUSTOMER_GONE: [409, "That customer is no longer in the ledger. Nothing was saved."],
   NAME_TAKEN: [409, "There is already a customer with that name. Nothing was changed."],
+  ALREADY_CHANGED: [409, "Those saved entries were already undone or changed. Nothing was saved."],
+  NOT_EDITABLE: [409, "Those entries can't be changed. Press Undo, then send the right ones."],
   RATE_LIMITED: [429, "Too many requests. Please wait a little and try again."],
   MODEL_UNAVAILABLE: [503, "The assistant isn't responding right now. Nothing was saved."],
   DATABASE_UNAVAILABLE: [503, "I can't reach the ledger right now. Please try again."],

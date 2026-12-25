@@ -15,9 +15,12 @@ export interface Draft {
   extraction: Extraction;
   actions: DraftAction[];
   question: string | null;
+  /** The saved draft this one corrects. */
+  replaces: string | null;
+  resolvedAt: string | null;
 }
 
-export interface NewDraft extends Omit<Draft, "id" | "status"> {
+export interface NewDraft extends Omit<Draft, "id" | "status" | "resolvedAt"> {
   status: "needs_input" | "pending";
   supersedes: string | null;
   model: string;

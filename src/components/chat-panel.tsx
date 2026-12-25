@@ -35,6 +35,8 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
   const [pendingDraft, setPendingDraft] = useState<ChatResult["draft"]>(null);
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const [undoableDraftId, setUndoableDraftId] = useState<string | null>(null);
+  // The latest save in this chat; the next message may correct it.
+  const [lastSavedDraftId, setLastSavedDraftId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -73,11 +75,13 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
           .slice(-10)
           .map(({ role, content }) => ({ role, content: content.slice(0, 1000) })),
         openDraftId,
+        lastSavedDraftId,
       });
       addReply(result.response);
       setPendingDraft(result.draft);
       setOpenDraftId(result.openDraftId);
       setUndoableDraftId(result.savedDraftId);
+      if (result.savedDraftId) setLastSavedDraftId(result.savedDraftId);
       onLedgerUpdate();
     } catch (error) {
       addReply(errorText(error));
@@ -96,6 +100,8 @@ export function ChatPanel({ onLedgerUpdate }: ChatPanelProps) {
       setPendingDraft(null);
       setOpenDraftId(null);
       setUndoableDraftId(action === "confirm" ? id : null);
+      if (action === "confirm") setLastSavedDraftId(id);
+      if (action === "undo") setLastSavedDraftId(null);
       onLedgerUpdate();
     } catch (error) {
       addReply(errorText(error));

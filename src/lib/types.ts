@@ -57,7 +57,12 @@ export type DraftStatus =
 export interface ChatResult {
   response: string;
   /** Entries waiting for confirmation. Nothing is saved until then. */
-  draft: { id: string; actions: DraftAction[] } | null;
+  draft: {
+    id: string;
+    actions: DraftAction[];
+    /** Set when this draft corrects saved entries: what it will replace. */
+    replacedActions: DraftAction[] | null;
+  } | null;
   /** Send back with the next message, so answers and corrections have context. */
   openDraftId: string | null;
   /** Set when the message itself confirmed a draft ("yes"), so it can be undone. */

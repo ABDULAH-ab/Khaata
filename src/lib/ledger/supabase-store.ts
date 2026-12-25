@@ -60,6 +60,7 @@ export function createSupabaseStore(): LedgerStore {
           actions: draft.actions,
           question: draft.question,
           supersedes: draft.supersedes,
+          replaces: draft.replaces,
           model: draft.model,
           latency_ms: draft.latencyMs,
         })
@@ -72,7 +73,7 @@ export function createSupabaseStore(): LedgerStore {
     async getDraft(id) {
       const { data, error } = await db
         .from("drafts")
-        .select("id, status, rawInput:raw_input, language, extraction, actions, question")
+        .select("id, status, rawInput:raw_input, language, extraction, actions, question, replaces, resolvedAt:resolved_at")
         .eq("id", id)
         .maybeSingle();
       if (error) throw fromDatabase(error);
