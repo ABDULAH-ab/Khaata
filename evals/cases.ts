@@ -3,10 +3,12 @@ import type { ExtractInput } from "@/lib/agent/extract";
 type Entry = [type: string, customer: string, amount?: number];
 
 export interface EvalCase {
-  group: "english" | "roman-urdu" | "urdu-script" | "numbers" | "follow-up" | "unclear" | "held-out";
+  group: "english" | "roman-urdu" | "urdu-script" | "numbers" | "follow-up" | "after-save" | "unclear" | "held-out";
   message: string;
   history?: ExtractInput["history"];
   open?: ExtractInput["open"];
+  saved?: ExtractInput["saved"];
+  changesSaved?: true;
   /** Exact entries expected, in order. Descriptions are not scored. */
   actions?: Entry[];
   /** "type:customer" or "debtors:min_days". */
@@ -92,6 +94,72 @@ export const cases: EvalCase[] = [
     actions: [["charge", "Usman", 60]],
   },
 
+  // After a save: correct the saved entries, never repeat them
+  {
+    // The bug found on the live site.
+    group: "after-save", message: "no, Sara was 200",
+    history: [
+      { role: "user", content: "Sara took milk 150, Ali ne 50 diye" },
+      { role: "assistant", content: "Please check before I save:\nSara Bibi: add Rs. 150 for milk\nAli Raza: received Rs. 50" },
+      { role: "assistant", content: "Saved. Sara Bibi owes Rs. 1,350. Ali Raza owes Rs. 270." },
+    ],
+    saved: [{ ...charge("Sara Bibi", 150), description: "milk" }, { type: "payment", customer: "Ali Raza", amount: 50, description: null }],
+    actions: [["charge", "Sara Bibi", 200], ["payment", "Ali Raza", 50]], changesSaved: true,
+  },
+  {
+    group: "after-save", message: "Usman wali entry ghalat thi, hata do",
+    saved: [charge("Sara Bibi", 150), charge("Usman Tariq", 60)],
+    actions: [["charge", "Sara Bibi", 150]], changesSaved: true,
+  },
+  {
+    group: "after-save", message: "sorry that was a mistake, remove all of it",
+    saved: [charge("Sara Bibi", 150)],
+    actions: [], changesSaved: true,
+  },
+  {
+    group: "after-save", message: "Fatima took eggs 90",
+    history: [{ role: "assistant", content: "Saved. Sara Bibi owes Rs. 1,350." }],
+    saved: [charge("Sara Bibi", 150)],
+    actions: [["charge", "Fatima", 90]],
+  },
+  {
+    group: "after-save", message: "aur Bilal ne 100 diye",
+    saved: [charge("Sara Bibi", 150)],
+    actions: [["payment", "Bilal", 100]],
+  },
+  {
+    group: "after-save", message: "how much does Sara owe now?",
+    saved: [charge("Sara Bibi", 150)],
+    queries: ["balance:Sara"],
+  },
+  {
+    // Saved a while ago: no saved_entries, only the chat. Must not repeat it.
+    group: "after-save", message: "Usman took bread 40",
+    history: [
+      { role: "user", content: "Sara took milk 150" },
+      { role: "assistant", content: "Please check before I save:\nSara Bibi: add Rs. 150 for milk" },
+      { role: "assistant", content: "Saved. Sara Bibi owes Rs. 1,350." },
+    ],
+    actions: [["charge", "Usman", 40]],
+  },
+
+  {
+    // Seen once in the app: an English message after Roman Urdu got a Roman Urdu reply.
+    group: "after-save", message: "Usman took bread 40", language: "en",
+    history: [
+      { role: "user", content: "Sara took milk 150, Ali ne 50 diye" },
+      { role: "assistant", content: "Which Ali: Ali Khan or Ali Raza?" },
+      { role: "user", content: "Raza" },
+      { role: "assistant", content: "Please check before I save:\nSara Bibi: add Rs. 150 for milk\nAli Raza: received Rs. 50" },
+      { role: "assistant", content: "Saved. Sara Bibi owes Rs. 1,350. Ali Raza owes Rs. 270." },
+      { role: "user", content: "no, Sara was 200" },
+      { role: "assistant", content: "Please check this change to what was saved:\nRemove: Sara Bibi: add Rs. 150 for milk\nAdd: Sara Bibi: add Rs. 200 for milk" },
+      { role: "assistant", content: "Saved. Sara Bibi owes Rs. 1,400. Ali Raza owes Rs. 270." },
+      { role: "assistant", content: "Undone. The entries from before your change are back." },
+    ],
+    actions: [["charge", "Usman", 40]],
+  },
+
   // Must ask, never guess
   { group: "unclear", message: "Ali took milk", actions: [], asks: true },
   { group: "unclear", message: "150 ka doodh", actions: [], asks: true },
@@ -110,6 +178,16 @@ export const cases: EvalCase[] = [
   { group: "held-out", message: "Rashid ki purani entries dikhao", queries: ["history:Rashid"] },
   { group: "held-out", message: "فاطمہ کا کتنا ادھار ہے؟", queries: ["balance:Fatima"], language: "ur" },
   { group: "held-out", message: "Imran paid something today", actions: [], asks: true },
+  {
+    group: "held-out", message: "galti ho gayi, Nadia ke 80 nahi 180 the",
+    saved: [charge("Nadia Iqbal", 80), charge("Asif Ali", 40)],
+    actions: [["charge", "Nadia Iqbal", 180], ["charge", "Asif Ali", 40]], changesSaved: true,
+  },
+  {
+    group: "held-out", message: "Kashif took tea 50",
+    saved: [charge("Nadia Iqbal", 80)],
+    actions: [["charge", "Kashif", 50]],
+  },
   {
     group: "held-out", message: "nahi, 80 nahi 180",
     open: { actions: [charge("Nadia", 80), charge("Asif", 40)], question: null },

@@ -35,12 +35,13 @@ message → extract → answer   (questions: read the ledger and reply)
 - **The model never changes a balance.** It only reports what was said. Code picks the customer, does the arithmetic and writes the replies.
 - **Unclear means ask.** "Sara Ahmed" is never assumed to be "Sara Bibi". If one name in a message is unclear, the whole message waits.
 - **The ledger is append-only.** Undo adds reversing entries. The `ledger_drift` view lists any balance that does not match its history, and should always be empty.
+- **Saved entries can be corrected.** "no, Sara was 200" after saving shows exactly what will change, then swaps the old entries for the new ones in one transaction. Undo brings the originals back.
 - **Confirming twice saves once.** Double clicks and retries are safe, and simultaneous updates cannot overwrite each other.
 - **Corrections are kept.** Replaced drafts stay in the database, showing where the model was wrong.
 
 ## Evals
 
-`npm run eval` scores the model on hand-written messages in [`evals/cases.ts`](evals/cases.ts): spelling mistakes, number words ("dedh sau"), follow-ups, and messages where it must ask instead of guess. Latest result with GPT-OSS-120B: **53/54**, including 9/10 on held-out cases.
+`npm run eval` scores the model on hand-written messages in [`evals/cases.ts`](evals/cases.ts): spelling mistakes, number words ("dedh sau"), follow-ups, and messages where it must ask instead of guess. Latest result with GPT-OSS-120B: **63/64**, including 11/12 on held-out cases.
 
 ## Tech Stack
 
@@ -68,7 +69,7 @@ cp .env.example .env.local
 # Fill in your Supabase and model keys
 
 # 4. Set up the database
-# In the Supabase SQL editor, run the files in supabase/migrations in order,
+# In the Supabase SQL editor, run each file in supabase/migrations once, in order,
 # then supabase/seed.sql if you want sample customers.
 
 # 5. Run

@@ -44,8 +44,17 @@ function english() {
 
   return {
     standing,
+    entry,
     confirm: (actions: DraftAction[]) =>
       `Please check before I save:\n${actions.map(entry).join("\n")}`,
+    confirmChange: (removed: DraftAction[], added: DraftAction[]) =>
+      [
+        "Please check this change to what was saved:",
+        ...removed.map((a) => `Remove: ${entry(a)}`),
+        ...added.map((a) => `Add: ${entry(a)}`),
+      ].join("\n"),
+    noChange: "That matches what was already saved, so nothing needs to change.",
+    undoneChange: "Undone. The entries from before your change are back.",
     saved: (final: { name: string; balance: number | null }[]) =>
       `Saved. ${final
         .map((f) => (f.balance === null ? `${f.name} was removed.` : standing(f.name, f.balance)))
@@ -118,6 +127,7 @@ function romanUrdu(): Replies {
 
   return {
     standing,
+    entry,
     confirm: (actions) =>
       `Save karne se pehle check kar lein:\n${actions.map(entry).join("\n")}`,
     saved: (final) =>
@@ -126,6 +136,14 @@ function romanUrdu(): Replies {
           f.balance === null ? `${f.name} ko hata diya gaya.` : standing(f.name, f.balance)
         )
         .join(" ")}`,
+    confirmChange: (removed, added) =>
+      [
+        "Save shuda entries mein yeh tabdeeli check kar lein:",
+        ...removed.map((a) => `Hatana: ${entry(a)}`),
+        ...added.map((a) => `Daalna: ${entry(a)}`),
+      ].join("\n"),
+    noChange: "Yeh pehle hi save hai, kuch badalne ki zaroorat nahi.",
+    undoneChange: "Wapas kar diya. Tabdeeli se pehle wali entries wapas aa gayi hain.",
     cancelled: "Cancel kar diya. Kuch save nahi hua.",
     undone: "Wapas kar diya. Wo entries ab hisaab mein nahi hain.",
     whichCustomer: (spoken, names) => `Kaun sa ${spoken}: ${list(names, "ya")}?`,

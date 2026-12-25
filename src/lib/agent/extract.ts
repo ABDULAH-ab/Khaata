@@ -42,6 +42,8 @@ export const extractionSchema = z.object({
   language: z.enum(["en", "ur"]),
   actions: z.array(actionSchema).max(50).default([]),
   queries: z.array(querySchema).max(5).default([]),
+  /** True when the actions are a corrected version of saved_entries. */
+  changes_saved: z.boolean().default(false),
   clarification: z
     .string()
     .trim()
@@ -59,6 +61,8 @@ export interface ExtractInput {
   history: ChatMessage[];
   /** Entries still being discussed, and the question we asked about them. */
   open: { actions: ExtractedAction[]; question: string | null } | null;
+  /** The last entries saved, which the message may correct. */
+  saved: ExtractedAction[] | null;
 }
 
 export type Extractor = (input: ExtractInput) => Promise<Extraction>;
@@ -80,10 +84,11 @@ Return ONLY a JSON object:
     { "type": "history", "customer": "Ali" },
     { "type": "debtors", "min_days": 0 }
   ],
+  "changes_saved": false,
   "clarification": null
 }
 
-language: "en" if the current message is English, "ur" if it is Roman Urdu or Urdu script.
+language: judge ONLY the current message, never the conversation. Ignore names: "Usman", "Sara" or "Ali" are names, not Urdu words. "en" if its other words are English ("took", "paid", "bread"), "ur" if they are Roman Urdu ("ne", "diye", "liya", "ka") or Urdu script.
 
 actions, in the order they were said:
 - charge: the customer took goods or added to their debt. "Ali took milk 150", "Ali ko 150 ka doodh diya", "Ali ke khate mein 150 likho", "udhaar".
@@ -107,6 +112,12 @@ queries:
 clarification: set this to one short question, in the message's language, when a customer or an amount is missing or the message is not about the ledger. Never invent a missing name or amount. When only one entry is unclear, still return the clear ones as actions.
 If asked to undo something saved, use clarification to say that the Undo button does that.
 
+Entries mentioned in the conversation were already saved or discarded. Never return them again as actions unless "saved_entries" is present and the message corrects them.
+
+When "saved_entries" is present, those entries ARE saved in the ledger.
+- If the message corrects, removes or adds to them ("no, Sara was 200", "Ali wali entry galat thi", "remove the milk"), set changes_saved to true and return the COMPLETE corrected list that should replace them, plus anything new in the same message. Return an empty list if all of them should go.
+- Otherwise set changes_saved to false and return only what is new. Never repeat a saved entry.
+
 When "open_entries" is present, those entries are NOT saved yet. The message may answer open_question, correct an entry, or add more.
 - Return the COMPLETE updated list: every open entry, with the correction applied, plus any new ones.
 - If the answer picks between similar names, put the full chosen name in that entry.
@@ -128,7 +139,11 @@ message "it was 60 actually" → {"actions":[{"type":"charge","customer":"Hina",
 message "Omar ne bhi 30 diye" → {"actions":[{"type":"charge","customer":"Hina","amount":40},{"type":"payment","customer":"Omar","amount":30}]}
 
 open_entries [{"type":"charge","customer":"Hina","amount":40},{"type":"payment","customer":"Omar","amount":90}], open_question null
-message "Omar wali nikal do" → {"actions":[{"type":"charge","customer":"Hina","amount":40}]}`;
+message "Omar wali nikal do" → {"actions":[{"type":"charge","customer":"Hina","amount":40}]}
+
+saved_entries [{"type":"charge","customer":"Hina Malik","amount":40},{"type":"payment","customer":"Omar Butt","amount":90}]
+message "sorry, Hina was 45" → {"changes_saved":true,"actions":[{"type":"charge","customer":"Hina Malik","amount":45},{"type":"payment","customer":"Omar Butt","amount":90}]}
+message "Bilal took bread 60" → {"actions":[{"type":"charge","customer":"Bilal","amount":60}]}`;
 
 export function getModelName(): string {
   return process.env.OPENAI_MODEL || "openai/gpt-oss-120b";
@@ -142,7 +157,7 @@ function parseJson(text: string): unknown {
 }
 
 /** Calls the model, and once more with the problem explained if the reply is invalid. */
-export const extractWithModel: Extractor = async ({ message, history, open }) => {
+export const extractWithModel: Extractor = async ({ message, history, open, saved }) => {
   const llm = new ChatOpenAI({
     model: getModelName(),
     temperature: 0,
@@ -159,6 +174,7 @@ export const extractWithModel: Extractor = async ({ message, history, open }) =>
   const request = JSON.stringify({
     conversation: history,
     ...(open && { open_entries: open.actions, open_question: open.question }),
+    ...(saved && { saved_entries: saved }),
     message,
   });
   const messages: [string, string][] = [

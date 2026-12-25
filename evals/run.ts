@@ -20,6 +20,8 @@ function problems(expected: EvalCase, got: Extraction): string[] {
   const found: string[] = [];
   if (!same(actions, expected.actions ?? [])) found.push(`actions ${JSON.stringify(actions)}`);
   if (!same(queries, expected.queries ?? [])) found.push(`queries ${JSON.stringify(queries)}`);
+  if (got.changes_saved !== Boolean(expected.changesSaved))
+    found.push(`changes_saved ${got.changes_saved}`);
   if (Boolean(got.clarification) !== Boolean(expected.asks))
     found.push(`clarification ${JSON.stringify(got.clarification)}`);
   if (expected.language && got.language !== expected.language) found.push(`language ${got.language}`);
@@ -37,6 +39,7 @@ async function main() {
           message: test.message,
           history: test.history ?? [],
           open: test.open ?? null,
+          saved: test.saved ?? null,
         }).then(
           (got) => problems(test!, got),
           (error) => [`ERROR ${error instanceof AppError ? error.cause : error}`.slice(0, 200)]

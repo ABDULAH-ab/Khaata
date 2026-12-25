@@ -104,12 +104,13 @@ function createPostgresStore(db: pg.Pool): LedgerStore {
       (
         await query(
           `insert into drafts (status, raw_input, language, extraction, actions, question,
-             supersedes, model, latency_ms) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+             supersedes, replaces, model, latency_ms)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
           [d.status, d.rawInput, d.language, JSON.stringify(d.extraction),
-            JSON.stringify(d.actions), d.question, d.supersedes, d.model, d.latencyMs]
+            JSON.stringify(d.actions), d.question, d.supersedes, d.replaces ?? null, d.model, d.latencyMs]
         )
       )[0].id,
-    getDraft: async (id) => (await query('select *, raw_input "rawInput" from drafts where id = $1', [id]))[0] ?? null,
+    getDraft: async (id) => (await query('select *, raw_input "rawInput", resolved_at "resolvedAt" from drafts where id = $1', [id]))[0] ?? null,
     closeDraft: async (id, status) =>
       (
         await query(
